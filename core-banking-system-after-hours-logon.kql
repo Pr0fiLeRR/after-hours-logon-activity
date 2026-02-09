@@ -1,0 +1,35 @@
+//############################################################################
+//##  Data Sources: Microsoft Entra ID / Defender for Identity and Cloud Apps
+//##  AUTHOR: IGOR OLIVEIRA (#IO)
+//##  Description: Log in of users who are not supposed to log in after hours,
+//##               indicating possibility of compromised account.
+//############################################################################
+let WeekDay = (day:int) {        
+    case(
+    day == time(1.00:00:00), "Monday",
+    day == time(2.00:00:00), "Tuesday",
+    day == time(3.00:00:00), "Wednesday",
+    day == time(4.00:00:00), "Thursday",
+    day == time(5.00:00:00), "Friday",
+    day == time(6.00:00:00), "Saturday",
+    "Sunday")
+};
+IdentityLogonEvents
+    | where TimeGenerated > ago(24h)
+    | extend PstTime = datetime_utc_to_local(TimeGenerated,"US/Pacific")
+    | extend Hour = hourofday(PstTime)
+    | extend Day = WeekDay(dayofweek(PstTime))
+    | where Day in ("Sunday") or Hour !between (7 .. 18) or (Day in ("Saturday") and Hour !between (7 .. 14))
+    | where AdditionalFields.Spns contains "keystone"
+    | join kind=inner IdentityInfo on AccountObjectId
+        | where JobTitle !contains ("VP ") and JobTitle !contains ("Senior VP") and JobTitle !in ("Director of Asset Recovery")
+        | where Department !in ("Information Systems", "Consumer Lending", "Project Delivery")
+        | where Department !contains "Executive"
+        | where not (Department == ("Training and Development") and Hour >= 5)
+        | where not (Department == ("Asset Recovery") and (Hour between (7 .. 19))) or not (Department == ("Asset Recovery") and (Hour between (7 .. 19) and Day != "Sunday"))
+        | where not (Department in ("Dealer Direct", "Underwriting") and Day == "Sunday")
+        | where not (Department in ("Mortgage") and (Hour >= 6 and Hour <= 7))
+        | summarize arg_max(TimeGenerated, *) by AccountObjectId, bin(TimeGenerated, 5m)
+            | extend mgrSplit = split(Manager, " ")
+            | extend ManagerEmail = strcat(mgrSplit[0], ".", mgrSplit[1], "@YOUR_DOMAIN.TLD")
+            | project-reorder PstTime, Hour, Day, AccountDisplayName, JobTitle, Department, MailAddress, DeviceName, Manager, ManagerEmail, GroupMembership, AccountObjectId, AccountSID, AccountUPN
